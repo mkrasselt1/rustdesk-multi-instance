@@ -1,21 +1,62 @@
 # GUI for RustDesk Instance Selection
 #
-# (c) 2024 by suuhm
+# (c) 2024 by suuhm (erweitert um persistente Pfad-Konfiguration)
 #
 Add-Type -AssemblyName System.Windows.Forms
-Add-Type -AssemblyName System.Drawing 
+Add-Type -AssemblyName System.Drawing
 
-[string]$global:IPATH=""
+[string]$global:IPATH = ""
+[string]$global:RustDeskExePath = ""
+
+$ConfigDir = if ($PSScriptRoot) { $PSScriptRoot } else { (Get-Location).Path }
+$ConfigFile = Join-Path -Path $ConfigDir -ChildPath "rustdesk-multi-instance.config.json"
+
+Function Load-Config {
+    if (Test-Path -LiteralPath $ConfigFile) {
+        try {
+            $cfg = Get-Content -LiteralPath $ConfigFile -Raw -Encoding UTF8 | ConvertFrom-Json
+            return [PSCustomObject]@{
+                RustDeskExePath = [string]$cfg.RustDeskExePath
+                InstancePath    = [string]$cfg.InstancePath
+            }
+        }
+        catch {
+            Write-Warning "Konnte Config nicht lesen, verwende Standardwerte: $($_.Exception.Message)"
+        }
+    }
+
+    return [PSCustomObject]@{
+        RustDeskExePath = ""
+        InstancePath    = ""
+    }
+}
+
+Function Save-Config {
+    Param(
+        [string]$RustDeskExePath,
+        [string]$InstancePath
+    )
+
+    $cfg = [PSCustomObject]@{
+        RustDeskExePath = $RustDeskExePath
+        InstancePath    = $InstancePath
+    }
+
+    $cfg | ConvertTo-Json -Depth 2 | Set-Content -LiteralPath $ConfigFile -Encoding UTF8
+}
 
 Function Create-GUI {
     Param(
-        [string]$RustDeskExePath,
-        [string]$InstanzPath
+        [string]$RustDeskExePath = "",
+        [string]$InstanzPath = ""
     )
+
+    $global:RustDeskExePath = $RustDeskExePath
+    $global:IPATH = $InstanzPath
 
     $Form = New-Object System.Windows.Forms.Form
     $Form.Text = "RustDesk Multi Instance (c) 2024 by suuhm"
-    $Form.Size = New-Object System.Drawing.Size(400, 380)
+    $Form.Size = New-Object System.Drawing.Size(400, 410)
     $Form.FormBorderStyle = "FixedDialog"
     $Form.MaximizeBox = $false
 
@@ -26,11 +67,23 @@ Function Create-GUI {
     $ButtonBrowseRustDesk.add_Click({
         $openFileDialog = New-Object System.Windows.Forms.OpenFileDialog
         $openFileDialog.Filter = "Executable Files (*.exe)|*.exe"
+        if ($global:RustDeskExePath -and (Test-Path -LiteralPath $global:RustDeskExePath)) {
+            $openFileDialog.InitialDirectory = Split-Path -Path $global:RustDeskExePath -Parent
+            $openFileDialog.FileName = Split-Path -Path $global:RustDeskExePath -Leaf
+        }
         if ($openFileDialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
             $global:RustDeskExePath = $openFileDialog.FileName
+            $LabelExe.Text = $global:RustDeskExePath
+            Save-Config -RustDeskExePath $global:RustDeskExePath -InstancePath $global:IPATH
         }
     })
     $Form.Controls.Add($ButtonBrowseRustDesk)
+
+    $LabelExe = New-Object System.Windows.Forms.Label
+    $LabelExe.Text = if ($global:RustDeskExePath) { $global:RustDeskExePath } else { "Keine rustdesk.exe gewählt" }
+    $LabelExe.Size = New-Object System.Drawing.Size(190, 30)
+    $LabelExe.Location = New-Object System.Drawing.Point(180, 25)
+    $Form.Controls.Add($LabelExe)
 
     $ButtonBrowseInstanz = New-Object System.Windows.Forms.Button
     $ButtonBrowseInstanz.Text = "Browse Instance Path"
@@ -38,18 +91,31 @@ Function Create-GUI {
     $ButtonBrowseInstanz.Location = New-Object System.Drawing.Point(20, 60)
     $ButtonBrowseInstanz.add_Click({
         $folderBrowserDialog = New-Object System.Windows.Forms.FolderBrowserDialog
+        if ($global:IPATH -and (Test-Path -LiteralPath $global:IPATH)) {
+            $folderBrowserDialog.SelectedPath = $global:IPATH
+        }
         if ($folderBrowserDialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
-            $InstanzPath = $folderBrowserDialog.SelectedPath
-            UpdateListView $InstanzPath
-            $global:IPATH=$InstanzPath
+            $global:IPATH = $folderBrowserDialog.SelectedPath
+            $LabelPath.Text = $global:IPATH
+            UpdateListView $global:IPATH
+            Save-Config -RustDeskExePath $global:RustDeskExePath -InstancePath $global:IPATH
         }
     })
     $Form.Controls.Add($ButtonBrowseInstanz)
 
+    $LabelPath = New-Object System.Windows.Forms.Label
+    $LabelPath.Text = if ($global:IPATH) { $global:IPATH } else { "Kein Instanz-Pfad gewählt" }
+    $LabelPath.Size = New-Object System.Drawing.Size(190, 30)
+    $LabelPath.Location = New-Object System.Drawing.Point(180, 65)
+    $Form.Controls.Add($LabelPath)
+
     Function UpdateListView {
         Param([string]$path)
         $ListView.Items.Clear()
-        $instanzDirs = Get-ChildItem -Path $path -Directory | Select-Object -ExpandProperty Name
+        if ([string]::IsNullOrWhiteSpace($path) -or !(Test-Path -LiteralPath $path)) {
+            return
+        }
+        $instanzDirs = Get-ChildItem -LiteralPath $path -Directory | Select-Object -ExpandProperty Name
         foreach ($dir in $instanzDirs) {
             $listViewItem = New-Object System.Windows.Forms.ListViewItem
             $listViewItem.Text = $dir
@@ -59,7 +125,7 @@ Function Create-GUI {
 
     $ListView = New-Object System.Windows.Forms.ListView
     $ListView.Size = New-Object System.Drawing.Size(350, 150)
-    $ListView.Location = New-Object System.Drawing.Point(20, 100)
+    $ListView.Location = New-Object System.Drawing.Point(20, 105)
     $ListView.View = [System.Windows.Forms.View]::Details
     $ListView.Columns.Add("Instances", 350)
     $Form.Controls.Add($ListView)
@@ -68,12 +134,16 @@ Function Create-GUI {
     $ButtonStart = New-Object System.Windows.Forms.Button
     $ButtonStart.Text = "Start Instance"
     $ButtonStart.Size = New-Object System.Drawing.Size(150, 30)
-    $ButtonStart.Location = New-Object System.Drawing.Point(20, 260)
+    $ButtonStart.Location = New-Object System.Drawing.Point(20, 275)
     $ButtonStart.add_Click({
         $selectedItems = $ListView.SelectedItems
         if ($selectedItems.Count -eq 1) {
+            if ([string]::IsNullOrWhiteSpace($global:RustDeskExePath) -or !(Test-Path -LiteralPath $global:RustDeskExePath)) {
+                [System.Windows.Forms.MessageBox]::Show("Bitte zuerst eine gültige rustdesk.exe wählen.") | Out-Null
+                return
+            }
             $selectedInstanzPath = Join-Path -Path $global:IPATH -ChildPath ($selectedItems[0].Text)
-            Write-Host $global:RustDeskExePath " - and " + $selectedInstanzPath 
+            Write-Host "$($global:RustDeskExePath) - and $selectedInstanzPath"
             Set-ItemProperty -Path 'HKCU:\Environment' -Name APPDATA -Value $selectedInstanzPath
             Start-Process -FilePath $global:RustDeskExePath -NoNewWindow -WorkingDirectory $selectedInstanzPath
         }
@@ -83,30 +153,40 @@ Function Create-GUI {
     $ButtonCreateInstanz = New-Object System.Windows.Forms.Button
     $ButtonCreateInstanz.Text = "Create Instance"
     $ButtonCreateInstanz.Size = New-Object System.Drawing.Size(150, 30)
-    $ButtonCreateInstanz.Location = New-Object System.Drawing.Point(200, 60)
+    $ButtonCreateInstanz.Location = New-Object System.Drawing.Point(200, 275)
     $ButtonCreateInstanz.add_Click({
+        if ([string]::IsNullOrWhiteSpace($global:IPATH) -or !(Test-Path -LiteralPath $global:IPATH)) {
+            [System.Windows.Forms.MessageBox]::Show("Bitte zuerst einen gültigen Instance Path wählen.") | Out-Null
+            return
+        }
         $instanzName = Show-InputBox -Prompt "Enter Instance Name"
-        #$instanzName = "Public"
         if ($instanzName -ne "") {
             $newInstanzPath = Join-Path -Path $global:IPATH -ChildPath $instanzName
-            if (!(Test-Path $newInstanzPath)) {
-                New-Item -ItemType Directory -Path $newInstanzPath
+            if (!(Test-Path -LiteralPath $newInstanzPath)) {
+                New-Item -ItemType Directory -Path $newInstanzPath | Out-Null
                 $sourcePath = Join-Path -Path $env:APPDATA -ChildPath "RustDesk"
                 $st = Join-Path -Path $global:IPATH -ChildPath "RustDesk"
-                if ($(Test-Path $sourcePath) -and $(!$(Test-Path $st))) {
-                    Write-Host "copy " + $sourcePath + " to " + $st
+                if ((Test-Path -LiteralPath $sourcePath) -and !(Test-Path -LiteralPath $st)) {
+                    Write-Host "copy $sourcePath to $st"
                     Copy-Item -Recurse -Path $sourcePath -Destination $global:IPATH
                 }
                 UpdateListView $global:IPATH
                 Write-Output "New Instance '$instanzName' created successfully."
-            } else {
+            }
+            else {
                 Write-Output "Instance '$instanzName' already exists."
             }
-        } else {
+        }
+        else {
             Write-Output "No instance name entered."
         }
     })
     $Form.Controls.Add($ButtonCreateInstanz)
+
+    # Gespeicherte Umgebungen beim Start direkt laden
+    if ($global:IPATH -and (Test-Path -LiteralPath $global:IPATH)) {
+        UpdateListView $global:IPATH
+    }
 
     $Form.ShowDialog()
 }
@@ -120,5 +200,6 @@ Function Show-InputBox {
     return $result
 }
 
-# Start GUI
-Create-GUI
+# Config laden und GUI starten
+$SavedConfig = Load-Config
+Create-GUI -RustDeskExePath $SavedConfig.RustDeskExePath -InstanzPath $SavedConfig.InstancePath
