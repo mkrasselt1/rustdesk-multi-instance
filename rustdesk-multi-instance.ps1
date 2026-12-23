@@ -103,6 +103,39 @@ Function Create-GUI {
     })
     $Form.Controls.Add($ButtonBrowseInstanz)
 
+        # Stop Button
+    $ButtonStop = New-Object System.Windows.Forms.Button
+    $ButtonStop.Text = "Stop RustDesk"
+    $ButtonStop.Size = New-Object System.Drawing.Size(150, 30)
+    $ButtonStop.Location = New-Object System.Drawing.Point(20, 315)
+    $ButtonStop.add_Click({
+        $procs = Get-Process -Name "rustdesk" -ErrorAction SilentlyContinue
+        if (-not $procs) {
+            [System.Windows.Forms.MessageBox]::Show("RustDesk läuft aktuell nicht.") | Out-Null
+            return
+        }
+
+        foreach ($p in $procs) {
+            [void]$p.CloseMainWindow()
+        }
+
+        Start-Sleep -Milliseconds 800
+
+        $remaining = Get-Process -Name "rustdesk" -ErrorAction SilentlyContinue
+        if ($remaining) {
+            $answer = [System.Windows.Forms.MessageBox]::Show(
+                "RustDesk reagiert noch. Prozess hart beenden?",
+                "RustDesk beenden",
+                [System.Windows.Forms.MessageBoxButtons]::YesNo
+            )
+            if ($answer -eq [System.Windows.Forms.DialogResult]::Yes) {
+                $remaining | Stop-Process -Force -ErrorAction SilentlyContinue
+            }
+        }
+    })
+    $Form.Controls.Add($ButtonStop)
+
+
     $LabelPath = New-Object System.Windows.Forms.Label
     $LabelPath.Text = if ($global:IPATH) { $global:IPATH } else { "Kein Instanz-Pfad gewählt" }
     $LabelPath.Size = New-Object System.Drawing.Size(190, 30)
