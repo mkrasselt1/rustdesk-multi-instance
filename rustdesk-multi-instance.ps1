@@ -2,6 +2,8 @@
 #
 # (c) 2024 by suuhm
 #
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing 
 
 [string]$global:IPATH=""
 
