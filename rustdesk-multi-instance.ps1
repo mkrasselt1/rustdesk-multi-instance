@@ -177,8 +177,21 @@ Function Create-GUI {
             }
             $selectedInstanzPath = Join-Path -Path $global:IPATH -ChildPath ($selectedItems[0].Text)
             Write-Host "$($global:RustDeskExePath) - and $selectedInstanzPath"
-            Set-ItemProperty -Path 'HKCU:\Environment' -Name APPDATA -Value $selectedInstanzPath
-            Start-Process -FilePath $global:RustDeskExePath -NoNewWindow -WorkingDirectory $selectedInstanzPath
+
+            # Warnen, falls bereits eine RustDesk-Instanz laeuft: RustDesk ist Single-Instance,
+            # ein neuer Start wuerde nur an die laufende Instanz weitergereicht und die
+            # instanz-spezifische Konfiguration (eigener Rendezvous-/Relay-Server) nicht laden.
+            if (Get-Process -Name "rustdesk" -ErrorAction SilentlyContinue) {
+                [System.Windows.Forms.MessageBox]::Show("Es laeuft bereits eine RustDesk-Instanz. Bitte zuerst ueber 'Stop RustDesk' beenden, sonst wird die Instanz-Konfiguration nicht geladen.") | Out-Null
+                return
+            }
+
+            # APPDATA nur fuer den aktuellen Prozess setzen, damit der per Start-Process
+            # gestartete RustDesk-Prozess diesen Wert erbt. Der fruehere Registry-Weg
+            # (HKCU:\Environment) erreicht den Kindprozess NICHT und ueberschrieb zudem
+            # dauerhaft das echte APPDATA des Benutzers.
+            $env:APPDATA = $selectedInstanzPath
+            Start-Process -FilePath $global:RustDeskExePath -WorkingDirectory $selectedInstanzPath
         }
     })
     $Form.Controls.Add($ButtonStart)
@@ -198,10 +211,14 @@ Function Create-GUI {
             if (!(Test-Path -LiteralPath $newInstanzPath)) {
                 New-Item -ItemType Directory -Path $newInstanzPath | Out-Null
                 $sourcePath = Join-Path -Path $env:APPDATA -ChildPath "RustDesk"
-                $st = Join-Path -Path $global:IPATH -ChildPath "RustDesk"
+                # Die Vorlage-Konfiguration muss in den NEUEN Instanz-Ordner kopiert werden,
+                # denn beim Start wird APPDATA auf <IPATH>\<InstanzName> gesetzt und RustDesk
+                # sucht die Config unter <IPATH>\<InstanzName>\RustDesk\config\*.toml.
+                # Vorher wurde faelschlich nach <IPATH>\RustDesk kopiert -> Instanz blieb ohne Config.
+                $st = Join-Path -Path $newInstanzPath -ChildPath "RustDesk"
                 if ((Test-Path -LiteralPath $sourcePath) -and !(Test-Path -LiteralPath $st)) {
                     Write-Host "copy $sourcePath to $st"
-                    Copy-Item -Recurse -Path $sourcePath -Destination $global:IPATH
+                    Copy-Item -Recurse -Path $sourcePath -Destination $newInstanzPath
                 }
                 UpdateListView $global:IPATH
                 Write-Output "New Instance '$instanzName' created successfully."
